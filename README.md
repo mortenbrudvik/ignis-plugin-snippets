@@ -37,10 +37,12 @@ Street 1
 
 - A line that starts with `## ` (two hashes and a space) begins a snippet; the rest of the line is its name.
 - Every line after it, up to the next `## ` line, is the text that is pasted. One blank line right after the name and one right before the next snippet are left out; other blank lines and the indentation are kept. Lines are pasted with Windows line endings (CRLF), whichever the file uses.
-- `##` without a space, such as `##hashtag`, is ordinary text. A line with spaces before the `##` is text too.
+- `##` without a space, such as `##hashtag`, is ordinary text. A line with spaces before the `##` is text too. A tab may stand for the space (`##<tab>name`).
 - Lines before the first `## ` line are notes.
 - Two snippets may have the same name; both are listed, in file order.
-- A header with no name (`## ` and nothing after it) is named "Unnamed".
+- A search with several words finds the snippets that have every word, in any order, in the name or the text. At most 50 rows are shown, then a row saying how many more there are.
+- A snippet too large for Ignis to hand over (about 3.5 MB once sent; non-ASCII characters count six bytes each) is listed as too large and is not pasted or copied.
+- A snippet needs a name: a line that is only `##` (with or without a space or tab after it) is ordinary text of the snippet above it, or a note when it comes before the first header.
 - A snippet with no text is listed but has nothing to paste.
 - Save the file as UTF-8 (Notepad's default). A file in an older code page shows odd characters for letters like å and é.
 

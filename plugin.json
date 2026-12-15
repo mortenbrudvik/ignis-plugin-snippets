@@ -2,7 +2,7 @@
   "id": "ignis.snippets",
   "name": "Snippets",
   "description": "Paste text you use often from a plain text file. Type 'sn'.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Morten Brudvik",
   "protocolVersion": 1,
   "minIgnisVersion": "2.2.0",
