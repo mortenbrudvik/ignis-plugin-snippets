@@ -1,71 +1,77 @@
-# Ignis.Plugin.Snippets
+# Snippets
 
-A plugin for Ignis, the launcher for Windows 11. Type `sn` and some text in Ignis, and the plugin
-shows the text in upper case; Enter copies it. Make it do what you want in `Ignis_Plugin_SnippetsQueryHandler.cs`, and set
-its name, description and author in `plugin.json`.
+An [Ignis](https://brudvik.com/ignis) plugin (`ignis.snippets`) that pastes text you use often, such as a signature or an address, from one plain text file. It needs Ignis 2.2.0 or later.
 
-## Build the plugin
+## Using it
 
-```powershell
+Type `sn` in Ignis. The list shows every snippet in the order of the file, with a last row, "Edit snippets". Add words after `sn` to narrow it: names that equal the words come first, then names with a word that starts with them, then names that contain them, then snippets whose text contains them. The "Edit snippets" row is always last.
+
+Each row shows the snippet's name, the first line of its text and, in the preview pane, the whole text.
+
+| Key | Action |
+| --- | --- |
+| Enter | Paste the snippet into the window that was in front before Ignis opened |
+| Alt+C | Copy the snippet to the clipboard without pasting |
+| Enter on "Edit snippets" | Open snippets.txt in your text editor |
+
+If Ignis cannot paste (for example there is no window to paste into), the snippet is copied instead, so you can paste it yourself.
+
+## The file
+
+The snippets are in `snippets.txt` in the plugin's data folder, normally `%LOCALAPPDATA%\Ignis\PluginData\ignis.snippets\`. (The Microsoft Store build of Ignis keeps it under the package's `LocalCache` folder instead; "Edit snippets" opens the right one.) The first time you use the plugin the file is made, with a short explanation and two examples. It is never made again over a file that exists.
+
+```
+# Notes before the first snippet are never pasted.
+
+## sig
+Best regards,
+Morten
+
+## addr
+Morten Brudvik
+Street 1
+0000 City
+```
+
+- A line that starts with `## ` (two hashes and a space) begins a snippet; the rest of the line is its name.
+- Every line after it, up to the next `## ` line, is the text that is pasted. One blank line right after the name and one right before the next snippet are left out; other blank lines and the indentation are kept. Lines are pasted with Windows line endings (CRLF), whichever the file uses.
+- `##` without a space, such as `##hashtag`, is ordinary text. A line with spaces before the `##` is text too.
+- Lines before the first `## ` line are notes.
+- Two snippets may have the same name; both are listed, in file order.
+- A snippet with no text is listed but has nothing to paste.
+
+Save the file and the next search sees the change; there is nothing to reload. The file is read again only when its last-write time or size changed.
+
+If the file cannot be read, for example because another program has it open, or it is larger than 1 MB, the list shows one row saying so, and "Edit snippets" so you can fix it.
+
+## Permissions
+
+- `paste`: to paste the chosen snippet into the window that was in front.
+- `clipboard`: to put a snippet on the clipboard when Ignis cannot paste, and for Alt+C on a very long snippet.
+
+## What it reads and changes
+
+- It reads `snippets.txt` and nothing else. It does not read the clipboard.
+- It writes only once: it makes `snippets.txt` when there is none. It never changes or deletes a file that exists, so edit it only in your editor.
+- Snippet text is never written to the logs.
+- Uninstalling the plugin does not delete the data folder, so your snippets stay on the PC.
+
+## Settings
+
+None.
+
+## Building and releasing
+
+The plugin is built with the Ignis Plugin SDK (`Ignis.Plugins.Sdk` 1.1.0) as a Native AOT executable.
+
+```
+dotnet build
+dotnet test tests/Ignis.Plugin.Snippets.Tests
 dotnet publish -c Release
 ```
 
-This compiles the plugin with Native AOT, as one exe that needs no .NET runtime, and writes the installable
-package `bin\Release\ignis.snippets-1.0.0.zip` (named after `id` and `version` in `plugin.json`). Use
-`dotnet publish`; Visual Studio's Publish command isn't supported.
+`dotnet publish -c Release` writes the plugin's ZIP to `bin/Release`. To release, set `version` in `plugin.json` and push a tag that is `v` plus that version, for example `v1.0.0`. The Release workflow checks the tag against `plugin.json`, publishes, attests the ZIP's origin and creates a GitHub release with the ZIP.
 
-You need:
+## Licence
 
-- the .NET 10 SDK;
-- the C++ build tools, which Native AOT uses: the "Desktop development with C++" workload, in Visual Studio or
-  in the Build Tools for Visual Studio.
-
-If the publish fails with an error about `vswhere`, put Visual Studio's installer folder on `PATH` and publish
-again:
-
-```powershell
-$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
-dotnet publish -c Release
-```
-
-## Install it in Ignis
-
-Open Ignis's Settings (right-click the Ignis icon in the notification area and choose **Settings...**). Under
-**Plugins**, choose **Install plugin**, pick the ZIP and answer Yes. Then open Ignis and type
-`sn hello`.
-
-To update the plugin, raise `version` in `plugin.json`, publish again and install the new ZIP.
-
-The plugin's log is `Logs\Plugins\ignis.snippets.log` in Ignis's data folder; the plugin's card in Settings opens it
-with **View log**. The data folder is `%LOCALAPPDATA%\Ignis` with the installer build of Ignis, and
-`%LOCALAPPDATA%\Packages\MortenBrudvik.Ignis_x7deb10xce5bj\LocalCache\Local\Ignis` with the Microsoft Store build
-(unless the installer build made `%LOCALAPPDATA%\Ignis` on that Windows account first).
-
-## Publishing your plugin
-
-This folder (the one with `plugin.json`) must be the root of the repository: GitHub runs only the workflows in
-`.github/workflows` at the root. Push the repository to GitHub. To make a release:
-
-1. Set `version` in `plugin.json` to the version you release (three numbers, such as `0.1.0`) and commit.
-2. Tag the commit `v<version>` (for example `git tag v0.1.0`) and push the tag (`git push origin v0.1.0`).
-
-The workflow in `.github/workflows/release.yml` then checks that the tag matches `version` (`build/check-tag.ps1`),
-builds the ZIP with `dotnet publish -c Release`, attests it and creates a GitHub release with the ZIP attached.
-The attestation proves that this ZIP was built from this commit by this repository's workflow. Check a downloaded
-ZIP with `gh attestation verify <zip> --repo <owner>/<repository>`.
-
-## Getting your plugin listed
-
-The Ignis plugin list takes plugins with a public repository, a license and releases made by this workflow, which
-runs on GitHub's own runners as the list requires. What else it requires, how to send yours, and what the review
-looks at: https://github.com/mortenbrudvik/ignis-plugin-registry/blob/main/CONTRIBUTING.md
-
-Before the first release, make sure the plugin's id (`ignis.snippets`, the `id` in `plugin.json`) is one that is
-yours, such as `yourname.weather`: the list keeps an id for good, and a plain name is easily taken. Change `id` in
-`plugin.json` before you tag; a new project takes it as an option, `dotnet new ignis-plugin -n Weather --id
-yourname.weather`.
-
-## More
-
-The plugin guide covers results and actions, item sources, settings, secrets, host services and everything in
-`plugin.json`: https://brudvik.com/ignis/plugins
+MIT, copyright Morten Brudvik.
