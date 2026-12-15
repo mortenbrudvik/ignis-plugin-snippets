@@ -18,7 +18,33 @@ public static class SnippetMatcher
             .ToList();
     }
 
+    /// <summary>
+    /// The whole query as one string ranks 0, 2, 4 or 6 (name exact, word start, contains, text). Otherwise every word
+    /// of it must match on its own, in the name or the text, in any order: the rank is then the worst of the words
+    /// on the same scale, plus 1, so a phrase match always comes first.
+    /// </summary>
     private static int Rank(Snippet snippet, string query)
+    {
+        var phrase = WordRank(snippet, query);
+        if (phrase >= 0)
+            return phrase * 2;
+
+        var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2)
+            return -1;
+        var worst = 0;
+        foreach (var word in words)
+        {
+            var rank = WordRank(snippet, word);
+            if (rank < 0)
+                return -1;
+            worst = Math.Max(worst, rank);
+        }
+
+        return worst * 2 + 1;
+    }
+
+    private static int WordRank(Snippet snippet, string query)
     {
         if (snippet.Name.Equals(query, StringComparison.OrdinalIgnoreCase))
             return 0;

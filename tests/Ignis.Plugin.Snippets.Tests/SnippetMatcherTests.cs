@@ -52,4 +52,22 @@ public class SnippetMatcherTests
     {
         SnippetMatcher.Match(List, "work add").ShouldBe([1]);
     }
+
+    [Fact]
+    public void Every_word_must_match_in_any_order()
+    {
+        SnippetMatcher.Match(List, "address work").ShouldBe([1]);
+        // "see" is in the text of 0, "work" in its name: the words may match in the name and in the text.
+        SnippetMatcher.Match(List, "work see").ShouldBe([0]);
+        SnippetMatcher.Match(List, "work zzz").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_whole_phrase_match_ranks_above_words_matched_apart()
+    {
+        IReadOnlyList<Snippet> list = [new("main street", "x"), new("street of main", "y"), new("street main", "z")];
+
+        // 2 has the phrase "street main"; 0 and 1 match only word by word (file order).
+        SnippetMatcher.Match(list, "street main").ShouldBe([2, 0, 1]);
+    }
 }
