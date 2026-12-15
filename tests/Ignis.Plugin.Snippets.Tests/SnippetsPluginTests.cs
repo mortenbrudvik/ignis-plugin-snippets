@@ -69,8 +69,19 @@ public sealed class SnippetsPluginTests : IDisposable
 
         rows[0].Subtitle!.Length.ShouldBeLessThanOrEqualTo(SnippetsPlugin.MaxSubtitleLength);
         rows[0].Subtitle!.ShouldEndWith("…");
-        rows[0].PreviewText!.Length.ShouldBeLessThanOrEqualTo(SnippetsPlugin.MaxPreviewLength + 1);
+        rows[0].PreviewText!.Length.ShouldBeLessThanOrEqualTo(SnippetsPlugin.MaxPreviewLength);
         rows[0].PreviewText!.ShouldEndWith("…");
+    }
+
+    [Fact]
+    public void Shortening_never_splits_an_emoji()
+    {
+        var text = new string('a', 98) + "\U0001F600\U0001F600";
+
+        var shortened = SnippetsPlugin.Shorten(text, 100);
+
+        shortened.ShouldBe(new string('a', 98) + "…");
+        SnippetsPlugin.Shorten("short", 100).ShouldBe("short");
     }
 
     [Fact]
@@ -114,6 +125,8 @@ public sealed class SnippetsPluginTests : IDisposable
         outcome.ShouldBe(ActionOutcome.Hide);
         _log.Lines.ShouldContain(l => l.Contains("could not be pasted"));
         _log.Lines.ShouldNotContain(l => l.Contains("Morten"));
+        // Copying is what is left, so the text can be pasted by hand.
+        _host.Copied.ShouldBe(["Best regards\r\nMorten"]);
     }
 
     [Fact]
@@ -207,11 +220,12 @@ public sealed class SnippetsPluginTests : IDisposable
     [Fact]
     public async Task An_unreadable_file_is_one_row_and_the_Edit_row()
     {
-        var plugin = Plugin(Basic);
+        File.WriteAllText(FilePath, Basic);
 
         using (new FileStream(FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            Rewrite(null);
+            var plugin = new SnippetsPlugin(new SnippetStore(_dir), _host, _log);
+            plugin.Start();
             var rows = await Query(plugin, "");
 
             rows.Count.ShouldBe(2);
@@ -264,10 +278,8 @@ public sealed class SnippetsPluginTests : IDisposable
         rows.Select(r => r.Subtitle).Take(2).ShouldBe(["first", "second"]);
     }
 
-    private void Rewrite(string? content)
+    private void Rewrite(string content)
     {
-        if (content is null)
-            return;
         File.WriteAllText(FilePath, content);
         File.SetLastWriteTimeUtc(FilePath, DateTime.UtcNow.AddMinutes(10));
     }
