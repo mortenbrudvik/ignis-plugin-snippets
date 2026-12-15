@@ -1,0 +1,13 @@
+{
+  "id": "ignis.snippets",
+  "name": "Ignis.Plugin.Snippets",
+  "description": "Answers searches that start with 'sn'.",
+  "version": "1.0.0",
+  "author": "Morten Brudvik",
+  "protocolVersion": 1,
+  "minIgnisVersion": "2.1.0",
+  "run": { "command": "Ignis.Plugin.Snippets.exe" },
+  "keyword": "sn",
+  "permissions": [],
+  "logLevel": "Info"
+}
