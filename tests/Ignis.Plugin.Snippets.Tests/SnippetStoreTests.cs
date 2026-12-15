@@ -138,4 +138,53 @@ public sealed class SnippetStoreTests : IDisposable
 
         new SnippetStore(_dir).Get().Snippets.ShouldHaveSingleItem().Text.ShouldBe("Glad i deg, blåbær \U0001F600");
     }
+
+    [Fact]
+    public void A_file_saved_with_a_UTF8_byte_order_mark_reads_correctly()
+    {
+        // Notepad can save like this; the mark must not end up in the first header or the first snippet.
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(File_, "## hei\nGlad i deg, blåbær\n## second\nx\n", new System.Text.UTF8Encoding(true));
+        File.ReadAllBytes(File_).Take(3).ShouldBe(new byte[] { 0xEF, 0xBB, 0xBF });
+
+        var load = new SnippetStore(_dir).Get();
+
+        load.Snippets.ShouldBe([new Snippet("hei", "Glad i deg, blåbær"), new Snippet("second", "x")]);
+    }
+
+    [Fact]
+    public void The_first_run_file_is_written_beside_it_and_moved_into_place_whole()
+    {
+        string? atTheMove = null;
+        var store = new SnippetStore(_dir)
+        {
+            BeforeFirstRunMove = temp =>
+            {
+                // Until the move there is no snippets.txt for a stopped plugin to leave half written.
+                File.Exists(File_).ShouldBeFalse();
+                atTheMove = File.ReadAllText(temp);
+            },
+        };
+
+        store.Get();
+
+        atTheMove.ShouldBe(SnippetStore.FirstRunText);
+        File.ReadAllText(File_).ShouldBe(SnippetStore.FirstRunText);
+        Directory.GetFiles(_dir).ShouldBe([File_]);
+    }
+
+    [Fact]
+    public void A_file_that_appears_before_the_move_is_kept_and_no_temp_file_is_left()
+    {
+        var store = new SnippetStore(_dir)
+        {
+            BeforeFirstRunMove = _ => File.WriteAllText(File_, "## mine\nkept\n"),
+        };
+
+        var load = store.Get();
+
+        File.ReadAllText(File_).ShouldBe("## mine\nkept\n");
+        load.Snippets.ShouldBe([new Snippet("mine", "kept")]);
+        Directory.GetFiles(_dir).ShouldBe([File_]);
+    }
 }

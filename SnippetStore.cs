@@ -17,6 +17,8 @@ public sealed class SnippetStore(string directory)
     private (DateTime Written, long Length)? _stamp;
     private SnippetLoad? _last;
 
+    internal Action<string>? BeforeFirstRunMove { get; init; }
+
     public string FilePath => Path.Combine(directory, "snippets.txt");
 
     internal static readonly string FirstRunText = string.Join("\r\n",
@@ -76,17 +78,32 @@ public sealed class SnippetStore(string directory)
         return reader.ReadToEnd();
     }
 
+    /// <summary>
+    /// Written whole beside the file, then moved into place: a plugin stopped half way leaves no half snippets.txt.
+    /// The move never overwrites, so a file that appeared meanwhile is kept.
+    /// </summary>
     private void CreateFirstRunFile()
     {
         Directory.CreateDirectory(directory);
+        var temp = Path.Combine(directory, "snippets.txt." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            // CreateNew: a file that appeared meanwhile is never overwritten.
-            using var stream = new FileStream(FilePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-            stream.Write(new UTF8Encoding(false).GetBytes(FirstRunText));
+            File.WriteAllBytes(temp, new UTF8Encoding(false).GetBytes(FirstRunText));
+            BeforeFirstRunMove?.Invoke(temp);
+            File.Move(temp, FilePath, overwrite: false);
         }
         catch (IOException) when (File.Exists(FilePath))
         {
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temp);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
         }
     }
 }
