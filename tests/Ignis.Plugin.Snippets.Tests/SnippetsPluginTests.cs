@@ -114,31 +114,103 @@ public sealed class SnippetsPluginTests : IDisposable
     }
 
     [Fact]
-    public async Task A_paste_Ignis_refuses_is_logged_and_does_not_throw()
+    public async Task A_paste_Ignis_refuses_fails_the_action_and_leaves_the_clipboard_alone()
     {
         var plugin = Plugin(Basic);
         var rows = await Query(plugin, "");
         _host.PasteFails = new PluginHostException(4, "no window");
 
-        var outcome = await plugin.InvokeAsync(new PluginActionRequest(rows[0].Id, ActionIdOf(rows[0].Actions[0])), CancellationToken.None);
+        await Should.ThrowAsync<Exception>(() => plugin.InvokeAsync(
+            new PluginActionRequest(rows[0].Id, ActionIdOf(rows[0].Actions[0])), CancellationToken.None));
 
-        outcome.ShouldBe(ActionOutcome.Hide);
+        _host.Copied.ShouldBeEmpty();
+        _host.Pasted.ShouldBeEmpty();
         _log.Lines.ShouldContain(l => l.Contains("could not be pasted"));
         _log.Lines.ShouldNotContain(l => l.Contains("Morten"));
-        // Copying is what is left, so the text can be pasted by hand.
-        _host.Copied.ShouldBe(["Best regards\r\nMorten"]);
     }
 
     [Fact]
-    public async Task Paste_of_a_snippet_that_is_gone_does_nothing()
+    public async Task A_copy_Ignis_refuses_fails_the_action()
+    {
+        var plugin = Plugin("## wide\n" + new string('é', 60_000) + "\n");
+        var row = (await Query(plugin, ""))[0];
+        _host.SetFails = new PluginHostException(4, "busy");
+
+        await Should.ThrowAsync<Exception>(() => plugin.InvokeAsync(
+            new PluginActionRequest(row.Id, ActionIdOf(row.Actions[1])), CancellationToken.None));
+
+        _log.Lines.ShouldContain(l => l.Contains("could not be copied"));
+    }
+
+    [Fact]
+    public async Task Ids_come_from_the_content_and_survive_a_new_plugin_instance()
+    {
+        var first = await Query(Plugin(Basic), "");
+        var second = await Query(Plugin(), "");
+
+        second.Select(r => r.Id).ShouldBe(first.Select(r => r.Id));
+        first[0].Id.ShouldNotBe(first[1].Id);
+        first[0].Id.ShouldMatch("^h[0-9a-f]{12}$");
+    }
+
+    [Fact]
+    public async Task Identical_snippets_get_different_ids_in_file_order()
+    {
+        var rows = await Query(Plugin("## hi\nsame\n## hi\nsame\n## hi\nsame\n"), "");
+
+        rows.Take(3).Select(r => r.Id).Distinct().Count().ShouldBe(3);
+        rows[1].Id.ShouldEndWith("-2");
+        rows[2].Id.ShouldEndWith("-3");
+    }
+
+    [Fact]
+    public async Task A_snippet_inserted_above_does_not_change_what_a_shown_row_pastes()
     {
         var plugin = Plugin(Basic);
-        var rows = await Query(plugin, "");
-        Rewrite("## other\nx\n");
+        var shown = (await Query(plugin, ""))[1];
+        Rewrite("## new\ninserted\n" + Basic);
 
-        await plugin.InvokeAsync(new PluginActionRequest(rows[1].Id, "paste"), CancellationToken.None);
+        await plugin.InvokeAsync(new PluginActionRequest(shown.Id, "paste"), CancellationToken.None);
+
+        _host.Pasted.ShouldBe(["Main Street 1"]);
+    }
+
+    [Fact]
+    public async Task A_snippet_edited_after_it_was_shown_fails_instead_of_pasting_another()
+    {
+        var plugin = Plugin(Basic);
+        var shown = (await Query(plugin, ""))[1];
+        Rewrite("## sig\nBest regards\nMorten\n## addr\nElsewhere 2\n");
+
+        await Should.ThrowAsync<Exception>(() =>
+            plugin.InvokeAsync(new PluginActionRequest(shown.Id, "paste"), CancellationToken.None));
 
         _host.Pasted.ShouldBeEmpty();
+        _host.Copied.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task The_Edit_row_has_no_action_when_the_file_does_not_exist()
+    {
+        // The data folder cannot be made: its parent is a file.
+        var blocker = Path.Combine(_dir, "blocker");
+        File.WriteAllText(blocker, "x");
+        var plugin = new SnippetsPlugin(new SnippetStore(Path.Combine(blocker, "sub")), _host, _log);
+        plugin.Start();
+
+        var rows = await Query(plugin, "");
+
+        rows.Select(r => r.Title).ShouldBe(["Snippets can't be read", "Edit snippets"]);
+        rows[1].Actions.ShouldBeEmpty();
+        rows[1].Subtitle.ShouldNotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public void The_size_count_includes_the_characters_the_SDK_escapes()
+    {
+        SnippetsPlugin.EncodedSize("a<b>&'+`").ShouldBe(1 + 6 + 1 + 6 + 6 + 6 + 6 + 6);
+        SnippetsPlugin.EncodedSize("é").ShouldBe(6);
+        SnippetsPlugin.EncodedSize("\r\n\"\\").ShouldBe(8);
     }
 
     [Fact]
@@ -292,6 +364,7 @@ public sealed class SnippetsPluginTests : IDisposable
         public List<string> Pasted { get; } = [];
         public List<string> Copied { get; } = [];
         public Exception? PasteFails { get; set; }
+        public Exception? SetFails { get; set; }
 
         public Task PasteAsync(string text, CancellationToken ct)
         {
@@ -303,6 +376,8 @@ public sealed class SnippetsPluginTests : IDisposable
 
         public Task SetClipboardTextAsync(string text, CancellationToken ct)
         {
+            if (SetFails is { } e)
+                return Task.FromException(e);
             Copied.Add(text);
             return Task.CompletedTask;
         }

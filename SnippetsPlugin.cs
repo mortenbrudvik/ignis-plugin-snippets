@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using Ignis.Plugins.Protocol;
 using Ignis.Plugins.Sdk;
 
@@ -72,6 +74,7 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
         }
         else
         {
+            var ids = IdsOf(load.Snippets);
             var matches = SnippetMatcher.Match(load.Snippets, query.Text);
             if (matches.Count == 0)
                 yield return new PluginResult("none", "No snippets match");
@@ -79,20 +82,22 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
             foreach (var index in matches.Take(MaxRows))
             {
                 ct.ThrowIfCancellationRequested();
-                yield return Row(index, load.Snippets[index]);
+                yield return Row(ids[index], load.Snippets[index]);
             }
         }
 
-        yield return new PluginResult("edit", "Edit snippets")
-        {
-            Subtitle = "Opens snippets.txt",
-            Actions = [PluginAction.Open(_store.FilePath, "Edit snippets")],
-        };
+        // Ignis refuses to open a file that does not exist (the plugin could not make it): no action then.
+        yield return File.Exists(_store.FilePath)
+            ? new PluginResult("edit", "Edit snippets")
+            {
+                Subtitle = "Opens snippets.txt",
+                Actions = [PluginAction.Open(_store.FilePath, "Edit snippets")],
+            }
+            : new PluginResult("edit", "Edit snippets") { Subtitle = "snippets.txt does not exist and could not be made" };
     }
 
-    private static PluginResult Row(int index, Snippet snippet)
+    private static PluginResult Row(string id, Snippet snippet)
     {
-        var id = "s" + index;
         if (snippet.Text.Length == 0)
             return new PluginResult(id, snippet.Name) { Subtitle = "Empty snippet" };
 
@@ -111,6 +116,25 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
                 copy with { Shortcut = "Alt+C" },
             ],
         };
+    }
+
+    /// <summary>
+    /// A row's id is made from the snippet itself, so a list that is still shown after the file changed, or after the
+    /// plugin restarted, never points at another snippet. "-2", "-3" tell identical snippets apart, in file order.
+    /// </summary>
+    internal static string[] IdsOf(IReadOnlyList<Snippet> snippets)
+    {
+        var ids = new string[snippets.Count];
+        var seen = new Dictionary<string, int>();
+        for (var i = 0; i < ids.Length; i++)
+        {
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(snippets[i].Name + "\0" + snippets[i].Text));
+            var id = "h" + Convert.ToHexString(hash, 0, 6).ToLowerInvariant();
+            seen[id] = seen.GetValueOrDefault(id) + 1;
+            ids[i] = seen[id] == 1 ? id : id + "-" + seen[id];
+        }
+
+        return ids;
     }
 
     private static string FirstLine(string text)
@@ -138,6 +162,8 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
                 '"' or '\\' or '\r' or '\n' or '\t' => 2,
                 < ' ' => 6,
                 > '~' => 6,
+                // The default JSON encoder also writes these as \uXXXX.
+                '<' or '>' or '&' or '\'' or '+' or '`' => 6,
                 _ => 1,
             };
         return (int)Math.Min(size, int.MaxValue);
@@ -150,41 +176,39 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
 
         await StartLoadingAsync().ConfigureAwait(false);
         var snippets = _store!.Get().Snippets;
-        if (request.ResultId is not { Length: > 1 } id
-            || id[0] != 's'
-            || !int.TryParse(id.AsSpan(1), out var index)
-            || index < 0 || index >= snippets.Count)
+        var index = request.ResultId is null ? -1 : Array.IndexOf(IdsOf(snippets), request.ResultId);
+        if (index < 0)
         {
-            // The file changed since the list was shown.
+            // The snippet was edited or removed since the list was shown: never another one in its place.
             _logger?.Info("A snippet was asked for that is no longer in the file.");
-            return ActionOutcome.Hide;
+            throw new SnippetActionException("The snippet is no longer in the file.");
         }
 
         var text = snippets[index].Text;
         if (request.ActionId == "copy")
-        {
-            await TryAsync(() => _host!.SetClipboardTextAsync(text, ct), "The snippet could not be copied").ConfigureAwait(false);
-            return ActionOutcome.Hide;
-        }
-
-        // Nothing to paste into, or Ignis refused: copying is what is left, so the user can paste it by hand.
-        if (!await TryAsync(() => _host!.PasteAsync(text, ct), "The snippet could not be pasted").ConfigureAwait(false))
-            await TryAsync(() => _host!.SetClipboardTextAsync(text, ct), "The snippet could not be copied").ConfigureAwait(false);
+            await HostCallAsync(() => _host!.SetClipboardTextAsync(text, ct), "The snippet could not be copied").ConfigureAwait(false);
+        else
+            await HostCallAsync(() => _host!.PasteAsync(text, ct), "The snippet could not be pasted").ConfigureAwait(false);
         return ActionOutcome.Hide;
     }
 
-    private async Task<bool> TryAsync(Func<Task> call, string message)
+    /// <summary>
+    /// A refused or failed call fails the action, so Ignis shows its own notice. The clipboard is not touched as a
+    /// fallback, and the log has the exception type and code only, never the snippet.
+    /// </summary>
+    private async Task HostCallAsync(Func<Task> call, string message)
     {
         try
         {
             await call().ConfigureAwait(false);
-            return true;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            // The type and code only: never the snippet.
             _logger?.Warn(message + ": " + e.GetType().Name + (e is PluginHostException h ? " (code " + h.Code + ")" : ""));
-            return false;
+            throw new SnippetActionException(message + ".");
         }
     }
 }
+
+/// <summary>An action that did not do what it was asked: Ignis shows its own "could not be done" notice.</summary>
+internal sealed class SnippetActionException(string message) : Exception(message);
