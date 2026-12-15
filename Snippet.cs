@@ -5,12 +5,10 @@ public sealed record Snippet(string Name, string Text);
 
 /// <summary>
 /// Reads the snippets file. A line starting with "## " begins a snippet and holds its name; the lines after it, up to
-/// the next such line, are its text. Lines before the first header are comments. "##" with no space is text.
+/// the next such line, are its text. Lines before the first header are comments. "##" with no space is text, and so is a "##" line with no name after it (a snippet needs a name); a tab may stand for the space.
 /// </summary>
 public static class SnippetParser
 {
-    internal const string UnnamedName = "Unnamed";
-
     public static List<Snippet> Parse(string content)
     {
         var lines = content.Split('\n').Select(l => l.EndsWith('\r') ? l[..^1] : l).ToList();
@@ -24,13 +22,12 @@ public static class SnippetParser
 
         foreach (var line in lines)
         {
-            if (line.StartsWith("## ", StringComparison.Ordinal))
+            if (IsHeader(line, out var title))
             {
                 if (name is not null)
                     snippets.Add(new Snippet(name, Join(body)));
                 body.Clear();
-                var title = line[3..].Trim();
-                name = title.Length == 0 ? UnnamedName : title;
+                name = title;
             }
             else if (name is not null)
             {
@@ -41,6 +38,15 @@ public static class SnippetParser
         if (name is not null)
             snippets.Add(new Snippet(name, Join(body)));
         return snippets;
+    }
+
+    private static bool IsHeader(string line, out string name)
+    {
+        name = "";
+        if (line.Length < 3 || line[0] != '#' || line[1] != '#' || (line[2] != ' ' && line[2] != '\t'))
+            return false;
+        name = line[3..].Trim();
+        return name.Length > 0;
     }
 
     /// <summary>The lines as the text pasted: one blank line is dropped at each end, the rest is kept as it is.</summary>

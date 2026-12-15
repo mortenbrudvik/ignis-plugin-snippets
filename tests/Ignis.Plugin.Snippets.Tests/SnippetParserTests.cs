@@ -80,11 +80,11 @@ public class SnippetParserTests
     }
 
     [Fact]
-    public void The_name_is_trimmed_and_an_empty_name_gets_a_placeholder()
+    public void The_name_is_trimmed()
     {
-        var list = SnippetParser.Parse("##   spaced   \nx\n##  \ny\n");
+        var list = SnippetParser.Parse("##   spaced   \nx\n");
 
-        list.Select(s => s.Name).ShouldBe(["spaced", "Unnamed"]);
+        list.ShouldBe([new Snippet("spaced", "x")]);
     }
 
     [Fact]
@@ -93,5 +93,26 @@ public class SnippetParserTests
         var list = SnippetParser.Parse("## a\n ## indented\n");
 
         list.ShouldHaveSingleItem().Text.ShouldBe(" ## indented");
+    }
+
+    [Fact]
+    public void A_header_line_without_a_name_is_text_not_a_snippet()
+    {
+        // A snippet needs a name: "##", "## " and "##<tab>" (editors strip a trailing space) are ordinary lines.
+        var list = SnippetParser.Parse("## a\nx\n##\ny\n## \nz\n##\t\nw\n");
+
+        list.ShouldBe([new Snippet("a", "x\r\n##\r\ny\r\n## \r\nz\r\n##\t\r\nw")]);
+    }
+
+    [Fact]
+    public void A_nameless_header_before_the_first_snippet_is_a_note()
+    {
+        SnippetParser.Parse("## \nnote\n## a\nx\n").ShouldBe([new Snippet("a", "x")]);
+    }
+
+    [Fact]
+    public void A_tab_after_the_hashes_is_as_good_as_a_space()
+    {
+        SnippetParser.Parse("##\ttabbed\nx\n").ShouldBe([new Snippet("tabbed", "x")]);
     }
 }
