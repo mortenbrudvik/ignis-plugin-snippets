@@ -12,9 +12,15 @@ namespace Ignis.Plugin.Snippets;
 /// </summary>
 public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStartup
 {
-    internal const int MaxRows = 100;
+    internal const int MaxRows = 50;
     internal const int MaxSubtitleLength = 100;
     internal const int MaxPreviewLength = 20_000;
+
+    /// <summary>
+    /// The most a snippet may take as the JSON of one host message (paste or copy). Ignis allows 4 MB a message; this
+    /// leaves room for the rest of it.
+    /// </summary>
+    internal const int MaxMessageBytes = 3_500_000;
 
     /// <summary>
     /// A text up to this many bytes (as the JSON of a result writes it) is copied by Ignis itself, from the result.
@@ -84,6 +90,9 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
                 ct.ThrowIfCancellationRequested();
                 yield return Row(ids[index], load.Snippets[index]);
             }
+
+            if (matches.Count > MaxRows)
+                yield return new PluginResult("more", $"{matches.Count - MaxRows} more — type more to narrow");
         }
 
         // Ignis refuses to open a file that does not exist (the plugin could not make it): no action then.
@@ -100,6 +109,12 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
     {
         if (snippet.Text.Length == 0)
             return new PluginResult(id, snippet.Name) { Subtitle = "Empty snippet" };
+
+        if (EncodedSize(snippet.Text) > MaxMessageBytes)
+            return new PluginResult(id, snippet.Name)
+            {
+                Subtitle = $"Too large to paste or copy ({snippet.Text.Length.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} characters)",
+            };
 
         // A text that is large once written as JSON is copied by the plugin: the result must stay small.
         var copy = EncodedSize(snippet.Text) <= MaxBuiltInCopyBytes
@@ -185,6 +200,12 @@ public sealed class SnippetsPlugin : IQueryHandler, IActionHandler, IPluginStart
         }
 
         var text = snippets[index].Text;
+        if (EncodedSize(text) > MaxMessageBytes)
+        {
+            _logger?.Warn("A snippet is too large for a host message.");
+            throw new SnippetActionException("The snippet is too large to paste or copy.");
+        }
+
         if (request.ActionId == "copy")
             await HostCallAsync(() => _host!.SetClipboardTextAsync(text, ct), "The snippet could not be copied").ConfigureAwait(false);
         else

@@ -391,4 +391,62 @@ public sealed class SnippetsPluginTests : IDisposable
         public void Warn(string message, Exception? exception = null) => Lines.Add(message + exception?.Message);
         public void Error(string message, Exception? exception = null) => Lines.Add(message + exception?.Message);
     }
+
+    [Fact]
+    public async Task A_long_list_shows_the_best_rows_and_a_last_row_saying_how_many_more()
+    {
+        var file = string.Concat(Enumerable.Range(0, SnippetsPlugin.MaxRows + 20).Select(i => $"## item {i:000}\ntext {i}\n"));
+
+        var rows = await Query(Plugin(file), "");
+
+        rows.Count.ShouldBe(SnippetsPlugin.MaxRows + 2);
+        rows[SnippetsPlugin.MaxRows].Title.ShouldBe("20 more — type more to narrow");
+        rows[SnippetsPlugin.MaxRows].Actions.ShouldBeEmpty();
+        rows[^1].Title.ShouldBe("Edit snippets");
+    }
+
+    [Fact]
+    public async Task A_list_that_fits_has_no_more_row()
+    {
+        var file = string.Concat(Enumerable.Range(0, SnippetsPlugin.MaxRows).Select(i => $"## item {i:000}\ntext {i}\n"));
+
+        var rows = await Query(Plugin(file), "");
+
+        rows.Count.ShouldBe(SnippetsPlugin.MaxRows + 1);
+        rows.ShouldNotContain(r => r.Title.Contains("more"));
+    }
+
+    [Fact]
+    public async Task A_snippet_too_large_for_a_host_message_is_refused_by_its_row_and_by_the_actions()
+    {
+        // 600,000 characters are 600 KB in the file but 3.6 MB once the JSON of a message writes each of these as \u003C.
+        var plugin = Plugin("## huge\n" + new string('<', 600_000) + "\n## ok\nfine\n");
+
+        var rows = await Query(plugin, "");
+
+        rows[0].Title.ShouldBe("huge");
+        rows[0].Subtitle.ShouldNotBeNull().ShouldContain("too large");
+        rows[0].Actions.ShouldBeEmpty();
+        rows[0].PreviewText.ShouldBeNull();
+        rows[1].Actions.ShouldNotBeEmpty();
+
+        foreach (var action in new[] { "paste", "copy" })
+            await Should.ThrowAsync<Exception>(() => plugin.InvokeAsync(
+                new PluginActionRequest(rows[0].Id, action), CancellationToken.None));
+        _host.Pasted.ShouldBeEmpty();
+        _host.Copied.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task The_size_is_measured_in_encoded_bytes_not_characters()
+    {
+        // The same number of characters, plain letters: 600 KB on the wire, so it is pasted as usual.
+        var plugin = Plugin("## plain\n" + new string('x', 600_000) + "\n");
+
+        var rows = await Query(plugin, "");
+
+        rows[0].Actions.ShouldNotBeEmpty();
+        await plugin.InvokeAsync(new PluginActionRequest(rows[0].Id, "paste"), CancellationToken.None);
+        _host.Pasted.ShouldHaveSingleItem().Length.ShouldBe(600_000);
+    }
 }
